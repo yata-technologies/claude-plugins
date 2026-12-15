@@ -83,6 +83,21 @@ tracker_record_lane_root "$sid" "${STATE_DIR%/.claude}"
 
 touch "$LANE/last-active"
 
+# Unattended run (COY-634): SessionStart opened no window on purpose. Don't heal
+# one into existence, don't log turns (they are not a person's), and above all
+# don't print the TIMER MISSING notice below — it tells the agent to stop and ask
+# a user to /clear, and there is no user. Keep the turn-ts prepend so the clock
+# and session prefix are still there for an ai_autonomous worklog.
+_tracker_unattended="$(dirname "${BASH_SOURCE[0]}")/tracker-unattended.sh"
+if [ -r "$_tracker_unattended" ]; then
+  . "$_tracker_unattended"
+  if unattended=$(tracker_unattended_reason); then
+    printf '[turn-ts %s %s | session %s | unattended run (%s) — not timed; a worklog for this run must be kind: "ai_autonomous" (COY-634)]' \
+      "$ts" "$now" "${sid:0:8}" "$unattended"
+    exit 0
+  fi
+fi
+
 # Heal must run before reading timer-start so elapsed is accurate.
 heal=$("$BIN_DIR/heal-timer.sh" "$sid" 2>/dev/null || true)
 

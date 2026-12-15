@@ -117,6 +117,26 @@ if [ ! -f "$SENTINEL" ] || { [ -n "$plugin_version" ] && [ "$sentinel_version" !
   fi
 fi
 
+# Unattended run (COY-634): `claude -p`, cron / launchd, a scheduled routine. No
+# person is in the loop, so there is no human time to measure and no timer to
+# start. Opening a window here would make the run look like a person's session:
+# the split would count its turns as a human's, and every later hook would tell
+# it to stop and ask a user who isn't there. Leave timer-start alone (absent on a
+# fresh lane; a resumed human lane keeps its own), skip chain-detect (a headless
+# lane must never be stitched into a human one), and say so. The run's work goes
+# in as kind=ai_autonomous, which the pre-worklog hook passes through (COY-650).
+# Any source, including resume: `claude -p --resume` is still unattended.
+_tracker_unattended="$(dirname "${BASH_SOURCE[0]}")/tracker-unattended.sh"
+if [ -r "$_tracker_unattended" ]; then
+  . "$_tracker_unattended"
+  if unattended=$(tracker_unattended_reason); then
+    CLAUDE_SWEEP_SKIP_SID="$sid" "$BIN_DIR/sweep-stale-lanes.sh" >/dev/null 2>&1 || true
+    touch "$LANE/last-active"
+    echo "Coyote Tracker: unattended run ($unattended) — timer NOT started; no Human/AI split is measured for this session (COY-634). Record this run's work with create_worklog kind: \"ai_autonomous\" (Coyote MCP >= 1.37.0); a worklog without it is denied. Do not lead with a 🕐 clock. If a person is actually driving this session, set COYOTE_TRACKER_UNATTENDED=0 and restart it."
+    exit 0
+  fi
+fi
+
 case "$src" in
   clear)
     # Explicit user reset (/clear) — always a fresh window.

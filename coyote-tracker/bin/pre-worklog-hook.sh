@@ -74,6 +74,10 @@
 #     canonical answer to inject, so the call would record the agent's estimate
 #     as if it were measured. The deny message routes the author to the override
 #     marker above, which is the same escape hatch, only spoken out loud.
+#   - unattended run (COY-634) without kind=ai_autonomous — `claude -p`, cron,
+#     launchd (see tracker-unattended.sh). No person, so no human share; the
+#     deny tells the run to retry as kind=ai_autonomous. Checked after the
+#     override marker, before the untracked-window deny.
 #
 # The canonical start (COY-206) is the lane's timer-start rendered in the
 # recorder's local time. Injecting it here means the agent can omit or
@@ -259,6 +263,35 @@ if [ -f "$LANE/worklog-split-override" ]; then
   [ -n "$out" ] || bail "override marker consumed, but the override provenance came out empty"
   printf '%s' "$out"
   exit 0
+fi
+
+# Unattended run without kind=ai_autonomous (COY-634). SessionStart opened no
+# window for this run on purpose, so the untracked-window deny below would fire
+# anyway — but its remedy (tell the user, have them accept an estimate, touch
+# the override marker) assumes a person who isn't there. Name the real fix:
+# this run's worklog is an AI-only one. A run that really must file a human
+# worklog still has the override marker above.
+_tracker_unattended="$(dirname "${BASH_SOURCE[0]}")/tracker-unattended.sh"
+if [ -r "$_tracker_unattended" ]; then
+  . "$_tracker_unattended"
+  if unattended=$(tracker_unattended_reason); then
+    deny=$(jq -cn --arg sid8 "${sid:0:8}" --arg why "$unattended" --arg kind "${kind:-}" '
+      {hookSpecificOutput: {
+         hookEventName: "PreToolUse",
+         permissionDecision: "deny",
+         permissionDecisionReason: (
+           "Coyote Tracker (\($sid8)): this is an unattended run (\($why)), so no Human/AI split is measured and a worklog "
+           + (if $kind == "" then "without kind" else "with kind=\($kind)" end)
+           + " would record a human share that never happened (COY-634).\n\n"
+           + "Retry the same call with kind: \"ai_autonomous\" (Coyote MCP >= 1.37.0). Omit time_human_seconds (it must be 0 or absent); "
+           + "the server stores the run all-AI and keeps it out of every human total. "
+           + "If a person is actually driving this session, set COYOTE_TRACKER_UNATTENDED=0 and restart it instead."
+         )
+       }}' 2>/dev/null) || bail "unattended run without kind=ai_autonomous, and the deny that should have stopped this call could not be rendered (jq failed)"
+    [ -n "$deny" ] || bail "unattended run without kind=ai_autonomous, and the deny that should have stopped this call came out empty"
+    printf '%s' "$deny"
+    exit 0
+  fi
 fi
 
 # Untracked window — no lane state, so there is nothing canonical to inject.
