@@ -76,9 +76,18 @@ figures you report to the user.
 job, a scheduled routine. Those rows are stored all-AI and left out of every human total.
 Since 0.15.0 the PreToolUse hook passes such a call through untouched (COY-650): no split,
 no start_time, no provenance, no untracked-window deny. It says `split skipped (COY-650), not a failure`,
-which is not a bailout, so don't mark that worklog self-reported. The hook cannot tell an
-interactive session from a headless one, so this rule is yours to keep. If a person took
+which is not a bailout, so don't mark that worklog self-reported. The hook does not stop an
+interactive session from passing it, so this rule is yours to keep. If a person took
 part, even only to start the run and watch it, omit `kind` so the measured split goes in.
+
+**Unattended runs (0.16.0, COY-634).** When Claude Code reports the session as unattended
+(`CLAUDE_CODE_SESSION_ATTENDED=0`, e.g. `claude -p`) or the launcher sets
+`COYOTE_TRACKER_UNATTENDED=1`, the Tracker starts **no timer**: SessionStart says
+`unattended run (…) — timer NOT started`, the turn-ts prepend says `unattended run`, the Stop
+hook stays silent, and a `create_worklog` **without** `kind: "ai_autonomous"` is denied with
+the reason. In such a run: no 🕐 clock, no `/clear` advice, no wrap-up offer. File the run's
+work with `kind: "ai_autonomous"`. If a person really is driving a session reported as
+unattended, the fix is `COYOTE_TRACKER_UNATTENDED=0` and a restart, not an override.
 
 **If the split warns that a predecessor lane was stitched in**, the session id rotated mid-work
 (the CLI relaunched) and the figures now cover both lanes — say so when you report them, and

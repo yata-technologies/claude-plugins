@@ -75,6 +75,16 @@ if [ -z "$sid" ]; then
   exit 0
 fi
 
+# Unattended run (COY-634): no window was opened, so there is nothing to close,
+# no AI_END to append, and no one to remind to log or /clear. Healing here would
+# rebuild a timer SessionStart deliberately did not start. Exit quietly — the
+# SessionStart and turn-ts notices already said why.
+_tracker_unattended="$(dirname "${BASH_SOURCE[0]}")/tracker-unattended.sh"
+if [ -r "$_tracker_unattended" ]; then
+  . "$_tracker_unattended"
+  tracker_unattended_reason >/dev/null && exit 0
+fi
+
 
 # Lane state is per-REPO, not per-worktree: `sessions/` is gitignored, so a
 # worktree created mid-session holds no copy, and anchoring on this checkout's
