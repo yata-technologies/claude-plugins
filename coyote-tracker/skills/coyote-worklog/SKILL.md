@@ -71,6 +71,15 @@ one the hook reports, or better, say nothing. They are **write-once** server-sid
 create means absent forever. They are provenance, not measurement, so leave them out of the
 figures you report to the user.
 
+**Never pass `kind: "ai_autonomous"` from a session a person is in.** That kind (Coyote MCP
+≥ 1.37.0) is for runs with **no person in the loop** — a `claude -p` batch, a cron / launchd
+job, a scheduled routine. Those rows are stored all-AI and left out of every human total.
+Since 0.15.0 the PreToolUse hook passes such a call through untouched (COY-650): no split,
+no start_time, no provenance, no untracked-window deny. It says `split skipped (COY-650), not a failure`,
+which is not a bailout, so don't mark that worklog self-reported. The hook cannot tell an
+interactive session from a headless one, so this rule is yours to keep. If a person took
+part, even only to start the run and watch it, omit `kind` so the measured split goes in.
+
 **If the split warns that a predecessor lane was stitched in**, the session id rotated mid-work
 (the CLI relaunched) and the figures now cover both lanes — say so when you report them, and
 give the earlier window start rather than this lane's. Nothing to do: the recovery is automatic
