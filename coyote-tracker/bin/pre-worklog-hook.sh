@@ -117,6 +117,37 @@ tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
 [ "$tool" = "$backend_tool" ] || exit 0
 
 sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || true)
+
+# AI-only run (COY-650). A worklog created with kind=ai_autonomous records a run
+# with no person in the loop — a `claude -p` batch, cron / launchd job or
+# scheduled routine. It has no human share by definition: Coyote MCP >= 1.37.0
+# rejects it when time_human_seconds is non-zero, and the Worker stores it
+# all-AI (split_source=autonomous). Injecting this lane's measured split would
+# therefore make every such call fail in any repo with the Tracker installed —
+# which is exactly what happens to a headless run, because SessionStart opens a
+# lane for it like any other session.
+#
+# So: pass the call through untouched. No split, no start_time, no provenance
+# (agent_source=coyote-tracker would claim the Tracker measured it), no
+# untracked-window deny, and the override marker is NOT consumed — it belongs to
+# the next human worklog. Checked before the session_id guard: nothing here
+# needs the lane. additionalContext only, no permissionDecision, so the call
+# keeps the normal permission flow (same contract as `bail`). jq-free output
+# for the same reason as `bail`; the sid prefix is filtered to [A-Za-z0-9-].
+#
+# This only REMOVES injection for one case, so it is safe on every MCP version
+# (a pre-1.37 MCP rejects `kind` by itself). It cannot tell an interactive
+# session from a headless one; the coyote-worklog skill carries the rule that
+# interactive sessions never pass kind=ai_autonomous.
+kind=$(printf '%s' "$input" | jq -r '.tool_input.kind // ""' 2>/dev/null || true)
+if [ "$kind" = "ai_autonomous" ]; then
+  sid8="${sid:0:8}"
+  sid8="${sid8//[!A-Za-z0-9-]/}"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}' \
+    "Coyote Tracker (${sid8:-no-session}): kind=ai_autonomous — split skipped (COY-650), not a failure. An AI-only run has no human share: the server stores it all-AI (time_human_seconds = 0, split_source=autonomous) and leaves it out of every human total. No provenance was stamped and this session's lane is untouched. Only use kind=ai_autonomous for a run with no person in the loop; if a person took part, retry without kind so the measured split is injected."
+  exit 0
+fi
+
 if [ -z "$sid" ]; then
   cat >&2 <<EOF
 session_id absent from PreToolUse JSON — cannot resolve the lane to inject the canonical worklog split.

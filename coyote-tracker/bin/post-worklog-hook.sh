@@ -130,7 +130,13 @@ if [ "$tool" = "$backend_tool" ]; then
       started="never-started"
     fi
   fi
-  printf '%s %s %s %s\n' "$now" "$ts" "$task_slug" "$started" > "$LANE/worklog-recorded"
+  # An AI-only worklog (kind=ai_autonomous, COY-650) is not this session's
+  # human worklog: it must neither trigger the Stop hook's "worklog just
+  # recorded → wrap up?" reminders nor count toward the COY-183 close-out gate.
+  # It is still kept in the local slug record (COY-522) below.
+  wl_kind=$(printf '%s' "$input" | jq -r '.tool_input.kind // ""' 2>/dev/null || true)
+  [ "$wl_kind" = "ai_autonomous" ] || \
+    printf '%s %s %s %s\n' "$now" "$ts" "$task_slug" "$started" > "$LANE/worklog-recorded"
   # COY-183: also append the slug to worklogs-this-session so the Stop
   # hook close-out gate can diff against tasks-closed-this-session. Skip
   # when task_slug is empty (defensive — the MCP server requires it).
@@ -138,7 +144,8 @@ if [ "$tool" = "$backend_tool" ]; then
   # NOTE the slug recorded here is the TASK's, not the worklog's — the gate
   # diffs tasks. Repurposing this file would break that gate, so the worklog's
   # own identity goes to a separate file below rather than into this one.
-  [ -n "$task_slug" ] && printf '%s\n' "$task_slug" >> "$LANE/worklogs-this-session"
+  [ -n "$task_slug" ] && [ "$wl_kind" != "ai_autonomous" ] && \
+    printf '%s\n' "$task_slug" >> "$LANE/worklogs-this-session"
 
   # COY-522: record the created worklog's OWN slug. Until now it was captured
   # on neither side — the lane knew only the task, and (before provenance
