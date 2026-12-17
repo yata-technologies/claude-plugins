@@ -131,24 +131,59 @@ sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null || true)
 # which is exactly what happens to a headless run, because SessionStart opens a
 # lane for it like any other session.
 #
-# So: pass the call through untouched. No split, no start_time, no provenance
-# (agent_source=coyote-tracker would claim the Tracker measured it), no
-# untracked-window deny, and the override marker is NOT consumed — it belongs to
-# the next human worklog. Checked before the session_id guard: nothing here
-# needs the lane. additionalContext only, no permissionDecision, so the call
-# keeps the normal permission flow (same contract as `bail`). jq-free output
-# for the same reason as `bail`; the sid prefix is filtered to [A-Za-z0-9-].
+# So: no split, no start_time, no split_source, no untracked-window deny, and
+# the override marker is NOT consumed — it belongs to the next human worklog.
+# Checked before the session_id guard: nothing here needs the lane.
 #
-# This only REMOVES injection for one case, so it is safe on every MCP version
-# (a pre-1.37 MCP rejects `kind` by itself). It cannot tell an interactive
-# session from a headless one; the coyote-worklog skill carries the rule that
-# interactive sessions never pass kind=ai_autonomous.
+# What IS stamped (COY-672) is the session id. Accurate per-session token usage
+# lives in Manta (`session.id`, COY-669) and joins through agent_session_id, and
+# this hook is the only party that knows the real id — the model cannot, and a
+# guessed or shortened one is worse than none (COY-533). 0.15.0 passed these
+# calls through verbatim, so 0 of 761 OPW routine worklogs carried an id.
+#   - agent_session_id: always this hook's session_id, overwriting anything the
+#     agent passed. Only a full 36-char id is sent; with anything else the call
+#     goes out verbatim, as in 0.15.0 (`autonomous_passthrough`).
+#   - agent_source: kept if the agent passed one, else `unattended` — the value
+#     the Worker names for an unattended run (worklog-kind.ts). NOT
+#     coyote-tracker: the Tracker measured nothing here. The Worker rejects an
+#     id without a source (worklog-provenance.ts) and replaces either value with
+#     claude-code-cloud for a Profile token, so the id is never orphaned.
+#
+# Version coupling: both keys need Coyote MCP >= 1.31.0, and `kind` itself
+# needs >= 1.37.0 — any client that accepts this call accepts them too.
+#
+# permissionDecision "allow", as in the measured-split rewrite below: an
+# updatedInput needs a decision, "ask" would stall a run with nobody to ask, and
+# the call is the agent's own create plus two provenance keys. The hook cannot
+# tell an interactive session from a headless one; the coyote-worklog skill
+# carries the rule that interactive sessions never pass kind=ai_autonomous.
 kind=$(printf '%s' "$input" | jq -r '.tool_input.kind // ""' 2>/dev/null || true)
 if [ "$kind" = "ai_autonomous" ]; then
   sid8="${sid:0:8}"
   sid8="${sid8//[!A-Za-z0-9-]/}"
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}' \
-    "Coyote Tracker (${sid8:-no-session}): kind=ai_autonomous — split skipped (COY-650), not a failure. An AI-only run has no human share: the server stores it all-AI (time_human_seconds = 0, split_source=autonomous) and leaves it out of every human total. No provenance was stamped and this session's lane is untouched. Only use kind=ai_autonomous for a run with no person in the loop; if a person took part, retry without kind so the measured split is injected."
+  # autonomous_passthrough <why> — the 0.15.0 behaviour, now only a fallback.
+  # jq-free for the same reason as `bail`: <why> must be a static string from
+  # this file (spliced into the JSON as-is).
+  autonomous_passthrough() {
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}' \
+      "Coyote Tracker (${sid8:-no-session}): kind=ai_autonomous — split skipped (COY-650), not a failure. An AI-only run has no human share: the server stores it all-AI (time_human_seconds = 0, split_source=autonomous) and leaves it out of every human total. agent_session_id was NOT stamped ($1), so this worklog will not join to its session in Manta (COY-672); do not fill agent_session_id in yourself. This session's lane is untouched. Only use kind=ai_autonomous for a run with no person in the loop; if a person took part, retry without kind so the measured split is injected."
+    exit 0
+  }
+  [[ "$sid" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] \
+    || autonomous_passthrough "the hook payload carried no full 36-character session_id"
+  out=$(printf '%s' "$input" | jq -c --arg agentsid "$sid" --arg sid8 "$sid8" '
+    .tool_input as $ti |
+    (($ti.agent_source // "") | tostring | gsub("^\\s+|\\s+$"; "")) as $given |
+    (if $given != "" then $given else "unattended" end) as $src | {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "allow",
+        updatedInput: ($ti + {agent_session_id: $agentsid, agent_source: $src}),
+        additionalContext: "Coyote Tracker (\($sid8)): kind=ai_autonomous — split skipped (COY-650), not a failure. An AI-only run has no human share: the server stores it all-AI (time_human_seconds = 0, split_source=autonomous) and leaves it out of every human total. Session provenance was injected (agent_session_id=\($agentsid), agent_source=\($src); COY-672) so the worklog joins to this session in Manta — do not pass agent_session_id yourself. No split was injected and this session'"'"'s lane is untouched. Only use kind=ai_autonomous for a run with no person in the loop; if a person took part, retry without kind so the measured split is injected."
+      }
+    }' 2>/dev/null) || autonomous_passthrough "jq failed building the rewrite"
+  [ -n "$out" ] || autonomous_passthrough "the rewrite came out empty"
+  printf '%s' "$out"
   exit 0
 fi
 

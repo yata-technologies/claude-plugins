@@ -234,8 +234,11 @@ done
 
 setup; MODE=headless
 run_pre ai_autonomous
-is      "headless, kind=ai_autonomous: not denied"      "ABSENT" "$(field permissionDecision)"
+# Not denied: allowed with the session id stamped (COY-672), no split.
+is      "headless, kind=ai_autonomous: not denied"      "allow" "$(field permissionDecision)"
 has     "headless, kind=ai_autonomous: COY-650 pass"    "split skipped (COY-650)" "$(field additionalContext)"
+is      "headless, kind=ai_autonomous: no split injected" "ABSENT" "$(field updatedInput.time_human_seconds)"
+has     "headless, kind=ai_autonomous: session id stamped (COY-672)" "agent_session_id=" "$(field additionalContext)"
 teardown
 
 setup; MODE=headless; mkdir -p "$LANE"
