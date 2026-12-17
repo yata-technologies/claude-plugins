@@ -74,9 +74,13 @@ figures you report to the user.
 **Never pass `kind: "ai_autonomous"` from a session a person is in.** That kind (Coyote MCP
 ≥ 1.37.0) is for runs with **no person in the loop** — a `claude -p` batch, a cron / launchd
 job, a scheduled routine. Those rows are stored all-AI and left out of every human total.
-Since 0.15.0 the PreToolUse hook passes such a call through untouched (COY-650): no split,
-no start_time, no provenance, no untracked-window deny. It says `split skipped (COY-650), not a failure`,
-which is not a bailout, so don't mark that worklog self-reported. The hook does not stop an
+Since 0.15.0 the PreToolUse hook injects no split into such a call (COY-650): no split,
+no start_time, no `split_source`, no untracked-window deny. It says `split skipped (COY-650), not a failure`,
+which is not a bailout, so don't mark that worklog self-reported. Since 0.17.0 it does stamp
+`agent_session_id` (this session's full id) and, unless you passed one, `agent_source: "unattended"`
+(COY-672), so the run's worklog joins to its session in Manta. The rule above holds here too:
+never pass `agent_session_id` yourself, because you cannot know the real id. If the hook says the
+id was **not** stamped, leave it out. The worklog is still valid, it just won't join. The hook does not stop an
 interactive session from passing it, so this rule is yours to keep. If a person took
 part, even only to start the run and watch it, omit `kind` so the measured split goes in.
 
