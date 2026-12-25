@@ -98,6 +98,14 @@ if [ -r "$_tracker_unattended" ]; then
   fi
 fi
 
+# Which process owns this lane — what lets another session tell a long turn from
+# a dead session (COY-768).
+_tracker_liveness="$(dirname "${BASH_SOURCE[0]}")/tracker-liveness.sh"
+if [ -r "$_tracker_liveness" ]; then
+  . "$_tracker_liveness"
+  tracker_record_process "$LANE"
+fi
+
 # Heal must run before reading timer-start so elapsed is accurate.
 heal=$("$BIN_DIR/heal-timer.sh" "$sid" 2>/dev/null || true)
 

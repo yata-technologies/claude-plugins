@@ -137,6 +137,14 @@ if [ -r "$_tracker_unattended" ]; then
   fi
 fi
 
+# Which process owns this lane — what lets another session tell a long turn from
+# a dead session (COY-768).
+_tracker_liveness="$(dirname "${BASH_SOURCE[0]}")/tracker-liveness.sh"
+if [ -r "$_tracker_liveness" ]; then
+  . "$_tracker_liveness"
+  tracker_record_process "$LANE"
+fi
+
 case "$src" in
   clear)
     # Explicit user reset (/clear) — always a fresh window.
@@ -166,8 +174,8 @@ case "$src" in
       echo 'Coyote Tracker: timer auto-started (see statusline). Create Coyote task BEFORE work. Offer to log at natural breakpoints. Lead your FIRST response of this session with 🕐 HH:MM:SS to confirm the timer — skip the clock on subsequent turns. See the coyote-worklog skill.'
       # A fresh window is also what a rotated session id looks like from in here
       # (COY-402 mode 3): the CLI came back with a new id and the previous lane
-      # still holds the real window. Nominate it now; the adoption decision is
-      # made at split time, when peer liveness can actually be proven.
+      # still holds the real window. Nominate it now if its process has ended;
+      # worklog-split.sh re-checks that before adopting anything.
       "$BIN_DIR/chain-detect.sh" "$sid" 2>/dev/null || true
     fi
     CLAUDE_SWEEP_SKIP_SID="$sid" "$BIN_DIR/sweep-stale-lanes.sh" >/dev/null 2>&1 || true

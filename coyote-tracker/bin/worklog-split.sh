@@ -137,27 +137,52 @@ now="${TRACKER_SPLIT_NOW:-$(date +%s)}"
 # --- session-id chain: adopt the predecessor lane, or prove it must not be (COY-402) ---
 #
 # chain-detect.sh nominated a candidate at SessionStart and recorded its last-active
-# mtime alongside it. Adopt ONLY if that mtime is unchanged: a live session touches
-# last-active on every prompt, so a peer silent from before this session began through
-# to now is not live, and its turn-log belongs to the same stretch of work. If it moved,
-# the candidate was a concurrent session — drop it and say so rather than double-counting
-# someone else's hours into this worklog.
+# mtime alongside it. Adopt ONLY if the peer's Claude Code process is proven to have
+# ended AND the lane has not been touched since. The mtime alone is not enough:
+# nothing moves it during a turn, so a session in a long turn passed that test and
+# had its hours counted twice (COY-768).
+#
+# Shell messages here go to >&2, never > "/dev/stderr": the hooks capture stderr in a
+# file, and reopening it by name truncates it, so one warning overwrote another.
+#
+# This script runs on every Stop, so it must not claim the peer: chain-consumed is
+# written by post-worklog-hook.sh once a worklog holding the peer's time is filed.
+# CHAIN surviving this block is the signal that the peer was stitched in — every
+# refusal removes it.
+_tracker_liveness="$(dirname "${BASH_SOURCE[0]}")/tracker-liveness.sh"
+if [ -r "$_tracker_liveness" ]; then
+  . "$_tracker_liveness"
+else
+  # Without the helper nothing can be proven ended, so nothing is adopted.
+  tracker_lane_liveness() { printf unknown; }
+fi
 CHAIN="$LANE/chain-predecessor"
 if [ -f "$CHAIN" ]; then
   peer_sid=""; peer_mtime=""
   read -r peer_sid peer_mtime < "$CHAIN" || true
   peer_lane="$SESSIONS/$peer_sid"
   ref="$peer_lane/last-active"; [ -e "$ref" ] || ref="$peer_lane"
+  consumed_by=""
+  [ -f "$peer_lane/chain-consumed" ] && consumed_by=$(cat "$peer_lane/chain-consumed" 2>/dev/null || true)
+  live=$(tracker_lane_liveness "$peer_lane")
   cur_mtime=$(stat -c %Y "$ref" 2>/dev/null || stat -f %m "$ref" 2>/dev/null || true)
 
   if [ ! -f "$peer_lane/timer-start" ] || [ ! -s "$peer_lane/turn-log" ]; then
     rm -f "$CHAIN"
     printf '[worklog-split] WARNING: predecessor lane %s is gone (swept or closed) — its time could not be stitched in and this split covers only the current window (COY-402).\n' \
-      "${peer_sid:0:8}" > "/dev/stderr"
-  elif [ "$cur_mtime" != "$peer_mtime" ]; then
+      "${peer_sid:0:8}" >&2
+  elif [ -f "$peer_lane/chain-consumed" ] && [ "$consumed_by" != "$(basename "$LANE")" ]; then
     rm -f "$CHAIN"
-    printf '[worklog-split] NOTE: candidate predecessor lane %s has been active since this session started, so it is a concurrent session, not this one'"'"'s predecessor. Nothing was adopted — this split covers only the current window (COY-402).\n' \
-      "${peer_sid:0:8}" > "/dev/stderr"
+    printf '[worklog-split] NOTE: predecessor lane %s is already in a worklog filed by another session (%s), so it was not stitched in again — this split covers only the current window (COY-768).\n' \
+      "${peer_sid:0:8}" "${consumed_by:0:8}" >&2
+  elif [ "$live" = "unknown" ]; then
+    rm -f "$CHAIN"
+    printf '[worklog-split] WARNING: whether candidate predecessor lane %s has ended cannot be determined, so it was NOT stitched in — this split covers only the current window. If that session did end and this one continues it, tell the user and combine the two with a worklog-split-override (COY-768).\n' \
+      "${peer_sid:0:8}" >&2
+  elif [ "$live" = "live" ] || [ "$cur_mtime" != "$peer_mtime" ]; then
+    rm -f "$CHAIN"
+    printf '[worklog-split] NOTE: candidate predecessor lane %s is running, or has been active since this session started, so it is a concurrent session, not this one'"'"'s predecessor. Nothing was adopted — this split covers only the current window (COY-402).\n' \
+      "${peer_sid:0:8}" >&2
   else
     peer_start=$(cat "$peer_lane/timer-start")
     merged=$(mktemp "${TMPDIR:-/tmp}/coyote-split-XXXXXX")
@@ -165,10 +190,8 @@ if [ -f "$CHAIN" ]; then
     cat "$peer_lane/turn-log" "$log_file" > "$merged"
     log_file="$merged"
     start="$peer_start"
-    # Mark the peer so a third session cannot adopt the same turn-log again.
-    : > "$peer_lane/chain-consumed"
     printf '[worklog-split] WARNING: session id rotated — stitched in predecessor lane %s (window opened %s). This split covers BOTH lanes; the gap between them is treated as a human gap and capped by the idle cap. Say so when reporting the figures (COY-402).\n' \
-      "${peer_sid:0:8}" "$(jq -rn --argjson e "$peer_start" '$e | strflocaltime("%H:%M:%S")' 2>/dev/null || echo "$peer_start")" > "/dev/stderr"
+      "${peer_sid:0:8}" "$(jq -rn --argjson e "$peer_start" '$e | strflocaltime("%H:%M:%S")' 2>/dev/null || echo "$peer_start")" >&2
   fi
 fi
 
@@ -380,7 +403,7 @@ human=$((total - ai))
 # total=0 / human=0 splits of COY-537 reached worklogs unnoticed.
 if [ "$human" -ne "$human_gap" ] || [ "$total" -lt 0 ] || [ "$human" -lt 0 ]; then
   printf '[worklog-split] WARNING: INVARIANT violated — ai %d + human %d + away %d + auto_away %d != elapsed %d (human gap %d). This split is NOT trustworthy: use worklog-split-override and report it (COY-537).\n' \
-    "$ai" "$human" "$away" "$auto_away" "$((now - start))" "$human_gap" > "/dev/stderr"
+    "$ai" "$human" "$away" "$auto_away" "$((now - start))" "$human_gap" >&2
   [ "$total" -lt 0 ] && total=0
   [ "$human" -lt 0 ] && human=0
 fi
