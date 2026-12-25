@@ -241,6 +241,20 @@ fi
 STATE_DIR="$(tracker_state_root "$sid")/.claude"
 LANE="$STATE_DIR/sessions/$sid"
 
+# note_chain_pending — after a split run, record which predecessor lane it stitched
+# in, if any (worklog-split.sh keeps chain-predecessor only when it adopted it).
+# post-worklog-hook.sh turns this into the peer's chain-consumed once the create has
+# gone through, so a declined or failed create never uses the peer up (COY-768).
+note_chain_pending() {
+  local peer=""
+  [ -f "$LANE/chain-predecessor" ] && read -r peer _ < "$LANE/chain-predecessor"
+  if [ -n "$peer" ]; then
+    printf '%s\n' "$peer" > "$LANE/chain-pending"
+  else
+    rm -f "$LANE/chain-pending"
+  fi
+}
+
 # Explicit human override (backfill, sub-window) — honor the agent's values.
 # One-shot: consume the marker so the next call re-engages injection.
 #
@@ -266,6 +280,7 @@ if [ -f "$LANE/worklog-split-override" ]; then
   ov_ai="" ov_human=""
   if [ -f "$LANE/timer-start" ] && [ -f "$LANE/turn-log" ]; then
     ov_out=$("$BIN_DIR/worklog-split.sh" "$sid" 2>/dev/null || true)
+    note_chain_pending
     IFS=$'\t' read -r _ ov_ai ov_human _ <<< "$ov_out"
     # Both halves must be integers, or neither is sent.
     case "${ov_ai:-}"    in ''|*[!0-9]*) ov_ai="" ;; esac
@@ -364,12 +379,15 @@ fi
 # script hiccups.
 split_err=$(mktemp "${TMPDIR:-/tmp}/coyote-split-err-XXXXXX")
 split_out=$("$BIN_DIR/worklog-split.sh" "$sid" 2>"$split_err") || { rm -f "$split_err"; bail "worklog-split.sh exited non-zero"; }
+note_chain_pending
 # Surface how the engine resolved an irregular turn-log (turns with no AI_END,
 # an away closed by a prompt instead of `bk`, or a broken invariant) rather
 # than discarding it: these are exactly the sessions whose split an author
 # would otherwise second-guess and override by hand (COY-537), and subagent
-# time credited to AI so the figures can be explained (COY-562).
-engine_note=$(grep -E 'INVARIANT|COY-537|COY-562' "$split_err" | sed -E 's/^\[worklog-split\] (WARNING|NOTE): //' | tr '\n' ' ' || true)
+# time credited to AI so the figures can be explained (COY-562). Whether another
+# session's lane was stitched in, or refused, belongs here for the same reason: it
+# is the last chance to catch a wrong one before it is filed (COY-402 / COY-768).
+engine_note=$(grep -E 'INVARIANT|COY-402|COY-537|COY-562|COY-768' "$split_err" | sed -E 's/^\[worklog-split\] (WARNING|NOTE): //' | tr '\n' ' ' || true)
 rm -f "$split_err"
 IFS=$'\t' read -r exp_total exp_ai exp_human _ai_fmt _human_fmt exp_auto exp_start <<< "$split_out"
 [ -n "${exp_ai:-}" ] && [ -n "${exp_human:-}" ] || bail "worklog-split.sh returned no AI / Human figures"

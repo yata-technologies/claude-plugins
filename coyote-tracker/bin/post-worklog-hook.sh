@@ -147,6 +147,17 @@ if [ "$tool" = "$backend_tool" ]; then
   [ -n "$task_slug" ] && [ "$wl_kind" != "ai_autonomous" ] && \
     printf '%s\n' "$task_slug" >> "$LANE/worklogs-this-session"
 
+  # COY-768: the worklog just filed includes a stitched predecessor lane, so claim
+  # that lane now — here and not in worklog-split.sh, which runs on every Stop.
+  # The marker names this session, whose later splits may still include the peer.
+  if [ "$wl_kind" != "ai_autonomous" ] && [ -f "$LANE/chain-pending" ] && \
+     [ "$(printf '%s' "$input" | jq -r '.tool_response | if type == "object" then (.isError // false) else false end' 2>/dev/null)" != "true" ]; then
+    read -r chain_peer < "$LANE/chain-pending" || true
+    [ -n "${chain_peer:-}" ] && [ -d "$STATE_DIR/sessions/$chain_peer" ] && \
+      printf '%s\n' "$sid" > "$STATE_DIR/sessions/$chain_peer/chain-consumed"
+    rm -f "$LANE/chain-pending"
+  fi
+
   # COY-522: record the created worklog's OWN slug. Until now it was captured
   # on neither side — the lane knew only the task, and (before provenance
   # injection) the worklog knew nothing of the session — so a session's output

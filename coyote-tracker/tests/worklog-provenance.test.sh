@@ -147,6 +147,10 @@ printf 'AI_START %s 00:00:00\nAI_END %s 00:00:00\n' "$((START - 600))" "$((START
 touch "$PEER_LANE/last-active"
 peer_mtime=$(stat -c %Y "$PEER_LANE/last-active" 2>/dev/null || stat -f %m "$PEER_LANE/last-active")
 printf '%s %s\n' "$PEER" "$peer_mtime" > "$LANE/chain-predecessor"
+# Adoption needs the peer's process proven gone (COY-768): record one, then end it.
+sleep 300 >/dev/null 2>&1 & peer_pid=$!
+( . "$BIN/tracker-liveness.sh"; CLAUDE_PID=$peer_pid tracker_record_process "$PEER_LANE" )
+kill "$peer_pid" 2>/dev/null; wait "$peer_pid" 2>/dev/null
 out=$(run_pre)
 is "a stitched predecessor window is stitched" "stitched" "$(field "$out" split_source)"
 is "the stitched start is the predecessor's" "$(jq -rn --argjson e "$((START - 600))" '$e | strflocaltime("%H:%M:%S")')" "$(field "$out" start_time)"
