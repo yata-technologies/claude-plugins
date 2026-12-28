@@ -84,6 +84,7 @@ until all four pass.
 
 - **macOS needs `0.13.2`+** — earlier versions exited silently on GNU-only `date -d` and
   never injected a measured split on a Mac.
+  `0.18.1` fixes `/:aw` / `/:bk` there (GNU-only `head -n -1`).
 - These fields are not shown in the Coyote web UI — #4 has to go through the MCP.
 
 ### Auto-update (per user, automatic)

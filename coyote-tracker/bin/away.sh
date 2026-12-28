@@ -100,7 +100,9 @@ case "$last" in
     # The UserPromptSubmit hook wrote this turn's AI_START because the prompt
     # was "/aw"/"/bk", not the bare literal. Pop it so the away turn isn't
     # billed to AI, then append the away marker.
-    head -n -1 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+    # `sed '$d'`, not `head -n -1`: a negative count is GNU-only, and on macOS the
+    # failed pop left the AI_START in place on every /aw and /bk (COY-786).
+    sed '$d' "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
     echo "$marker $now $ts" >> "$LOG"
     ;;
   *)
