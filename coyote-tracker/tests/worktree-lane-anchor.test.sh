@@ -44,7 +44,9 @@ START=1700000000   # fixed epoch so elapsed is deterministic
 # A real repo with a real `git worktree`, because the resolver reads
 # `git rev-parse --git-common-dir` — a fake directory tree would not exercise it.
 setup() {
-  ROOT=$(mktemp -d)
+  # pwd -P: macOS puts temp dirs under /var, a symlink to /private/var, and the
+  # resolver returns the real path.
+  ROOT=$(cd "$(mktemp -d)" && pwd -P)
   MAIN="$ROOT/repo"
   WT="$ROOT/repo-wt"
   mkdir -p "$MAIN"
