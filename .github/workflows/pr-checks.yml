@@ -112,8 +112,14 @@ jobs:
           fi
 
   tests:
-    name: Tracker tests
-    runs-on: ubuntu-latest
+    name: Tracker tests (${{ matrix.os }})
+    # Members run the Tracker on Linux, WSL and macOS. macOS is not Linux with other
+    # paths: BSD date/sed/head/stat, and a /bin/bash stuck at 3.2 (COY-593, COY-786).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
 
@@ -126,16 +132,32 @@ jobs:
           git config --global user.email ci@example.com
           git config --global user.name ci
 
+      # /bin/bash, not `bash`: it is what the hooks' shebang names. Every suite
+      # runs even after one fails, so a macOS-only break shows its full extent.
+      # The suites skip with exit 0 on a machine without jq; here that would be a
+      # green check that tested nothing, so a skipped suite fails the job.
       - name: Run every *.test.sh
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          /bin/bash --version | head -1
+          jq --version
           found=0
+          failed=""
           while IFS= read -r -d '' t; do
             echo "── $t"
-            bash "$t"
             found=1
+            log=$(mktemp)
+            /bin/bash "$t" 2>&1 | tee "$log" || failed="$failed $t"
+            if grep -q '^SKIP:' "$log"; then
+              echo "::error file=$t::suite skipped itself"
+              failed="$failed $t(skipped)"
+            fi
           done < <(find . -path ./.git -prune -o -name '*.test.sh' -print0)
           if [ "$found" != "1" ]; then
             echo "no tests found — check the glob"
+            exit 1
+          fi
+          if [ -n "$failed" ]; then
+            echo "::error::failed:$failed"
             exit 1
           fi

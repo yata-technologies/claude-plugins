@@ -117,6 +117,57 @@ backend_tool=$(tracker_cfg backend_tool "mcp__coyote__coyote_create_worklog")
 agent_source=$(tracker_cfg agent_source "coyote-tracker")
 
 input=$(cat)
+sid=""
+
+# bail <reason> — fail open, but out loud (COY-593 CM-3).
+#
+# Used for every bailout taken AFTER the call is known to be a worklog create.
+# The worklog still goes ahead with the agent's own values; what changes is
+# that Claude is told so, in the same register as tracker_preflight_block: name
+# the cause, state the consequence, give the action.
+#
+# The output carries additionalContext ONLY — no permissionDecision and no
+# updatedInput — so the call keeps going through the normal permission flow,
+# exactly as the old silent `exit 0` did. Emitting "allow" here would newly
+# auto-approve calls on a path that is, by definition, already off the rails.
+#
+# Deliberately jq-free: one of the bailouts IS a jq failure, and a notice that
+# needs jq to say "jq failed" says nothing. That is why <reason> must be a
+# static string from this file with no double quotes or backslashes — it is
+# spliced into the JSON as-is. The session-id prefix is filtered to
+# [A-Za-z0-9-] for the same reason.
+bail() {
+  local reason="$1" sid8="${sid:0:8}"
+  sid8="${sid8//[!A-Za-z0-9-]/}"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}' \
+    "⚠️ Coyote Tracker (${sid8:-no-session}): split NOT injected — ${reason}. This worklog is being filed with the seconds / time_ai_seconds / time_human_seconds / start_time YOU passed, not a measured split, and without provenance (no agent_session_id / agent_source / split_source, so the server records it as split_source=manual). Do this: (1) tell the user plainly that the Tracker did not inject the split for this worklog, and name the reason above; (2) once the create returns, update that worklog's description to say the split is self-reported (cause: ${reason}). Do not invent a round ratio (50/50) to fill the gap."
+  exit 0
+}
+
+# autonomous_passthrough <why> — the 0.15.0 behaviour, now only a fallback.
+# jq-free for the same reason as `bail`: <why> must be a static string from
+# this file (spliced into the JSON as-is).
+autonomous_passthrough() {
+  local sid8="${sid:0:8}"
+  sid8="${sid8//[!A-Za-z0-9-]/}"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}' \
+    "Coyote Tracker (${sid8:-no-session}): kind=ai_autonomous — split skipped (COY-650), not a failure. An AI-only run has no human share: the server stores it all-AI (time_human_seconds = 0, split_source=autonomous) and leaves it out of every human total. agent_session_id was NOT stamped ($1), so this worklog will not join to its session in Manta (COY-672); do not fill agent_session_id in yourself. This session's lane is untouched. Only use kind=ai_autonomous for a run with no person in the loop; if a person took part, retry without kind so the measured split is injected."
+  exit 0
+}
+
+# No jq (COY-786). Every check below parses the payload with jq, so without it the
+# tool name read as empty and this hook took the "not my tool" exit: a worklog went
+# out with the agent's own numbers and nothing said so. Match the raw payload
+# instead. A tool_name quoted inside another field has escaped quotes, so it cannot
+# match.
+if ! command -v jq >/dev/null 2>&1; then
+  re="\"tool_name\"[[:space:]]*:[[:space:]]*\"${backend_tool}\""
+  [[ "$input" =~ $re ]] || exit 0
+  re='"kind"[[:space:]]*:[[:space:]]*"ai_autonomous"'
+  [[ "$input" =~ $re ]] && autonomous_passthrough "jq is not installed"
+  bail "jq is not installed, so the hook cannot read its input (install jq, then restart the session)"
+fi
+
 tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
 [ "$tool" = "$backend_tool" ] || exit 0
 
@@ -161,14 +212,6 @@ kind=$(printf '%s' "$input" | jq -r '.tool_input.kind // ""' 2>/dev/null || true
 if [ "$kind" = "ai_autonomous" ]; then
   sid8="${sid:0:8}"
   sid8="${sid8//[!A-Za-z0-9-]/}"
-  # autonomous_passthrough <why> — the 0.15.0 behaviour, now only a fallback.
-  # jq-free for the same reason as `bail`: <why> must be a static string from
-  # this file (spliced into the JSON as-is).
-  autonomous_passthrough() {
-    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}' \
-      "Coyote Tracker (${sid8:-no-session}): kind=ai_autonomous — split skipped (COY-650), not a failure. An AI-only run has no human share: the server stores it all-AI (time_human_seconds = 0, split_source=autonomous) and leaves it out of every human total. agent_session_id was NOT stamped ($1), so this worklog will not join to its session in Manta (COY-672); do not fill agent_session_id in yourself. This session's lane is untouched. Only use kind=ai_autonomous for a run with no person in the loop; if a person took part, retry without kind so the measured split is injected."
-    exit 0
-  }
   [[ "$sid" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] \
     || autonomous_passthrough "the hook payload carried no full 36-character session_id"
   out=$(printf '%s' "$input" | jq -c --arg agentsid "$sid" --arg sid8 "$sid8" '
@@ -195,32 +238,6 @@ This should not happen in normal use. If it does, verify the split manually with
 EOF
   exit 2
 fi
-
-# bail <reason> — fail open, but out loud (COY-593 CM-3).
-#
-# Used for every bailout taken AFTER the call is known to be a worklog create.
-# The worklog still goes ahead with the agent's own values; what changes is
-# that Claude is told so, in the same register as tracker_preflight_block: name
-# the cause, state the consequence, give the action.
-#
-# The output carries additionalContext ONLY — no permissionDecision and no
-# updatedInput — so the call keeps going through the normal permission flow,
-# exactly as the old silent `exit 0` did. Emitting "allow" here would newly
-# auto-approve calls on a path that is, by definition, already off the rails.
-#
-# Deliberately jq-free: one of the bailouts IS a jq failure, and a notice that
-# needs jq to say "jq failed" says nothing. That is why <reason> must be a
-# static string from this file with no double quotes or backslashes — it is
-# spliced into the JSON as-is. The session-id prefix is filtered to
-# [A-Za-z0-9-] for the same reason.
-bail() {
-  local reason="$1" sid8="${sid:0:8}"
-  sid8="${sid8//[!A-Za-z0-9-]/}"
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}' \
-    "⚠️ Coyote Tracker (${sid8}): split NOT injected — ${reason}. This worklog is being filed with the seconds / time_ai_seconds / time_human_seconds / start_time YOU passed, not a measured split, and without provenance (no agent_session_id / agent_source / split_source, so the server records it as split_source=manual). Do this: (1) tell the user plainly that the Tracker did not inject the split for this worklog, and name the reason above; (2) once the create returns, update that worklog's description to say the split is self-reported (cause: ${reason}). Do not invent a round ratio (50/50) to fill the gap."
-  exit 0
-}
-
 
 # Lane state is per-REPO, not per-worktree: `sessions/` is gitignored, so a
 # worktree created mid-session holds no copy, and anchoring on this checkout's

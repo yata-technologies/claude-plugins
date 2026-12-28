@@ -71,7 +71,11 @@ now=$(date +%s)
 ts=$(date +%H:%M:%S)
 
 if [ -z "$sid" ]; then
-  printf '[ai-end %s] session_id absent — multi-session toolset cannot operate' "$ts"
+  if command -v jq >/dev/null 2>&1; then
+    printf '[ai-end %s] session_id absent — multi-session toolset cannot operate' "$ts"
+  else
+    printf '[ai-end %s] `jq` is not installed — Coyote Tracker cannot parse its input, so this session is not being timed' "$ts"
+  fi
   exit 0
 fi
 
